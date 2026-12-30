@@ -23,8 +23,19 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 - **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
 - **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Message Queue** (BullMQ on Redis) → video processing job queue
 - **Email Service** (SMTP) → account confirmation and password recovery
+
+## Videos
+
+Upload, processing and playback live in the backend (`nestjs-project/src/videos`, `storage`, `queue`, `video-processing`).
+
+- **Upload:** the API creates a draft and signs multipart URLs; the client sends the parts straight to storage (up to 10 GiB). The API never receives the file.
+- **Processing:** finishing the upload publishes a job; the `video-worker` container reads metadata with ffprobe, generates the thumbnail and moves the video to `ready` or `error`.
+- **Playback:** `stream` and `download` redirect to signed storage URLs; `ready` videos are public, other statuses are visible to the owner only.
+- **Status:** `draft` → `processing` → `ready` | `error` (a failed video can be queued again).
+
+Decisions: [docs/decisions/technical-decisions-phase-03-videos.md](docs/decisions/technical-decisions-phase-03-videos.md). Plan: [docs/phases/phase-03-videos/](docs/phases/phase-03-videos/phase-03-videos.md).
 
 ## Docker Networking
 

@@ -22,25 +22,27 @@ export class JwtAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) return true;
-
     const request = context
       .switchToHttp()
       .getRequest<{ headers: Record<string, string>; user: unknown }>();
-    const authHeader = request.headers?.authorization;
+    const payload = await this.verifyBearer(request.headers?.authorization);
 
-    if (!authHeader || !authHeader.startsWith(BEARER_PREFIX)) {
-      throw new UnauthorizedException();
-    }
+    if (payload) request.user = payload;
+    // Public routes accept anonymous callers, but still identify a valid token.
+    else if (!isPublic) throw new UnauthorizedException();
 
-    const token = authHeader.slice(BEARER_PREFIX.length);
+    return true;
+  }
+
+  private async verifyBearer(header?: string): Promise<JwtPayload | null> {
+    if (!header?.startsWith(BEARER_PREFIX)) return null;
 
     try {
-      const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
-      request.user = payload;
-      return true;
+      return await this.jwtService.verifyAsync<JwtPayload>(
+        header.slice(BEARER_PREFIX.length),
+      );
     } catch {
-      throw new UnauthorizedException();
+      return null;
     }
   }
 }

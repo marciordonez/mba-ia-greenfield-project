@@ -45,9 +45,9 @@ O projeto é um monorepo baseado em containers Docker. Cada subprojeto sobe sua 
 - **API** (NestJS 11) — regras de negócio, autenticação (JWT + refresh token rotation), envio de e-mails e acesso ao banco.
 - **Database** (PostgreSQL 17) — usuários, canais e tokens de autenticação.
 - **Email Service** (Mailpit) — captura os e-mails transacionais (confirmação de conta e recuperação de senha) em uma UI local.
-- **Video Worker** (FFmpeg) — processamento de vídeos *(planejado — Fase 03)*.
-- **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails *(planejado — Fase 03)*.
-- **Message Queue** — fila de processamento de vídeos *(planejado — Fase 03)*.
+- **Video Worker** (FFmpeg) — container separado que lê os metadados e gera a miniatura.
+- **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails.
+- **Message Queue** (BullMQ + Redis) — fila de processamento de vídeos.
 
 O diagrama de arquitetura completo (C4) está em `docs/diagrams/software-arch.mermaid`.
 
@@ -55,12 +55,15 @@ O diagrama de arquitetura completo (C4) está em `docs/diagrams/software-arch.me
 
 Os dois subprojetos têm stacks Docker **separadas**. Suba primeiro o backend, rode as migrations e depois o frontend.
 
-### 1. Backend (NestJS + PostgreSQL + Mailpit)
+### 1. Backend (NestJS + PostgreSQL + Mailpit + MinIO + Redis + worker)
 
 ```bash
 cd nestjs-project
 
-# Sobe API, banco e Mailpit
+# Cria o arquivo de configuração (apenas na primeira vez)
+cp .env.example .env
+
+# Sobe API, banco, Mailpit, MinIO, Redis e o worker
 docker compose up -d
 
 # Instala dependências (apenas na primeira vez)
@@ -68,6 +71,9 @@ docker compose exec nestjs-api npm install
 
 # Cria o schema do banco (obrigatório — synchronize está desabilitado)
 docker compose exec nestjs-api npm run migration:run
+
+# Reinicia o worker com as dependências instaladas (ele leva cerca de 1 minuto para subir)
+docker compose restart video-worker
 
 # Sobe o servidor de desenvolvimento em watch mode
 docker compose exec -d nestjs-api npm run start:dev
@@ -80,6 +86,7 @@ Serviços disponíveis:
 | API NestJS | http://localhost:3000 |
 | PostgreSQL | `localhost:5432` (db/user/senha: `streamtube`) |
 | Mailpit (UI de e-mails) | http://localhost:8025 |
+| MinIO (storage) | http://localhost:9000 — se a porta estiver ocupada ou reservada (comum no Windows), mude `S3_HOST_PORT` e `S3_PUBLIC_ENDPOINT` no `.env` |
 | Swagger (opcional) | http://localhost:3000/api/docs — habilite com `SWAGGER_ENABLED=true` |
 
 ### 2. Frontend (Next.js)
@@ -98,6 +105,58 @@ docker compose exec -d next-frontend npm run dev
 A aplicação ficará disponível em **http://localhost:3001**.
 
 > As stacks são separadas, então o frontend acessa o backend via `host.docker.internal:3000` (configurado em `next-frontend/.env.local` e no `extra_hosts` do compose).
+
+## 🎬 Vídeos: enviar, assistir e baixar pela API
+
+Com o backend no ar (passos acima), use um terminal Bash na máquina e um arquivo `video.mp4` de até 64 MiB.
+
+**1. Entrar.** Cadastre-se, abra o Mailpit (http://localhost:8025), copie o `token` do link de confirmação e faça login.
+
+```bash
+API=http://localhost:3000
+
+curl -X POST $API/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"voce@example.com","password":"password123"}'
+curl "$API/auth/confirm-email?token=COLE_O_TOKEN_DO_EMAIL"
+curl -X POST $API/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"voce@example.com","password":"password123"}'
+
+TOKEN=COLE_O_ACCESS_TOKEN
+```
+
+**2. Criar o rascunho.** Guarde o `public_id` da resposta.
+
+```bash
+curl -X POST $API/videos -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"filename\":\"video.mp4\",\"content_type\":\"video/mp4\",\"size_bytes\":$(wc -c < video.mp4)}"
+
+ID=COLE_O_PUBLIC_ID
+```
+
+**3. Enviar o arquivo.** Peça a URL e envie direto ao storage.
+
+```bash
+curl -X POST $API/videos/$ID/upload-part-urls -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"part_numbers":[1]}'
+
+curl -X PUT --upload-file video.mp4 "COLE_A_URL_DA_PARTE"
+```
+
+Arquivos maiores são divididos em `part_count` partes de `part_size` bytes (`split -b 67108864 video.mp4 parte-`), cada uma com sua URL (até 100 por chamada).
+
+**4. Concluir e acompanhar.** O status passa de `processing` para `ready` (ou `error`).
+
+```bash
+curl -X POST $API/videos/$ID/upload-completion -H "Authorization: Bearer $TOKEN"
+curl $API/videos/$ID -H "Authorization: Bearer $TOKEN"
+```
+
+Em caso de `error`, `POST $API/videos/$ID/processing-jobs` (com o token) processa de novo.
+
+**5. Assistir e baixar** (sem login quando `ready`):
+
+- Assistir: abra `http://localhost:3000/videos/SEU_PUBLIC_ID/stream` no navegador.
+- Baixar: `curl -L -o baixado.mp4 $API/videos/$ID/download`
 
 ## 🧪 Testes
 
@@ -195,7 +254,7 @@ green-field-ia-project/
 |------|-----------|--------|
 | **01** | Configuração Base do Projeto | ✅ Concluída |
 | **02** | Cadastro, Login e Gerenciamento de Conta | ✅ Concluída |
-| **03** | Upload e Processamento de Vídeos | ⏳ Planejada |
+| **03** | Upload e Processamento de Vídeos | ✅ Concluída (backend) |
 | **04** | Gerenciamento de Vídeos e Canal | ⏳ Planejada |
 | **05** | Página de Visualização do Vídeo | ⏳ Planejada |
 | **06** | Interações Sociais (Likes, Comentários, Inscrições) | ⏳ Planejada |
