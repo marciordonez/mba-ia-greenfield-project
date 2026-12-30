@@ -124,6 +124,8 @@ curl -X POST $API/auth/login -H 'Content-Type: application/json' \
 TOKEN=COLE_O_ACCESS_TOKEN
 ```
 
+O `access_token` vale 15 minutos. Em envios demorados, gere outro com `POST /auth/refresh` (corpo `{"refresh_token":"..."}`, recebido no login) antes de pedir novas URLs ou de concluir o envio; as partes já enviadas continuam valendo.
+
 **2. Criar o rascunho.** Guarde o `public_id` da resposta.
 
 ```bash
