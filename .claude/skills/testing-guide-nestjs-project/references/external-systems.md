@@ -37,89 +37,25 @@ How each external system is handled in tests. These strategies were confirmed wi
 
 ---
 
-## Object Storage — Local Filesystem
+## Object Storage — Real S3 (MinIO)
 
-**Strategy:** Local filesystem storage in development and tests. S3 in production.
+**Strategy:** MinIO in Docker, reached through the same S3 client used in production. No filesystem adapter and no mocks in integration and e2e tests.
 
-**Approach:**
-- The storage layer should use an abstraction (e.g., `StorageService` interface) that allows switching between local filesystem and S3
-- In tests, use the local filesystem adapter — no mocking needed
-- Use a temporary directory for test uploads: `os.tmpdir()` or a dedicated `test-uploads/` directory
-- Clean up test files in `afterAll`
-
-**Setup pattern:**
-```typescript
-// In test module setup
-{
-  provide: 'STORAGE_CONFIG',
-  useValue: {
-    driver: 'local',
-    basePath: path.join(os.tmpdir(), 'streamtube-test-uploads'),
-  },
-}
-```
-
-**Integration test:**
-```typescript
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
-
-describe('StorageService (integration)', () => {
-  const testDir = path.join(os.tmpdir(), 'streamtube-test-uploads');
-
-  afterAll(() => {
-    fs.rmSync(testDir, { recursive: true, force: true });
-  });
-
-  it('should upload and retrieve a file', async () => {
-    const buffer = Buffer.from('test content');
-    const key = await storageService.upload(buffer, 'test.txt');
-
-    const retrieved = await storageService.get(key);
-    expect(retrieved.toString()).toBe('test content');
-  });
-});
-```
+- `src/test/test-env.ts` points the tests to their own bucket (`streamtube-videos-test`) and uses the internal endpoint for signed URLs, so `fetch` inside the container can follow them
+- `StorageService` creates the bucket on module init
+- Assert what the storage does (upload through the signed URL, `206` on a `Range` request, `Content-Disposition`), not the shape of the URL
+- Unit tests mock `StorageService`
 
 ---
 
-## Message Queue — Real (Docker)
+## Message Queue — Real (Redis)
 
-**Strategy:** Real message broker in Docker. The specific technology is TBD per the architecture diagram (likely BullMQ with Redis or RabbitMQ).
+**Strategy:** BullMQ on the Redis of `compose.yaml`.
 
-**When the queue technology is chosen, configure:**
-- A queue broker service in `compose.yaml` (e.g., Redis for BullMQ, RabbitMQ for AMQP)
-- Test isolation: use dedicated test queues or clean queues between tests
-- For publisher tests: assert the job is enqueued with correct data
-- For consumer tests: submit a job and assert the processing outcome
-
-**Setup pattern (BullMQ example):**
-```typescript
-// In test module
-BullModule.forRoot({
-  connection: {
-    host: process.env.REDIS_HOST ?? 'localhost',
-    port: Number(process.env.REDIS_PORT ?? 6379),
-  },
-}),
-BullModule.registerQueue({ name: 'video-processing' }),
-```
-
-```typescript
-describe('VideoService (integration - queue)', () => {
-  it('should enqueue a processing job on upload', async () => {
-    await videoService.upload(videoData);
-
-    const queue = module.get<Queue>(getQueueToken('video-processing'));
-    const jobs = await queue.getJobs(['waiting']);
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0].data).toEqual(
-      expect.objectContaining({ videoId: expect.any(String) }),
-    );
-  });
-});
-```
+- Import `QueueModule`; tests use the `streamtube-test` prefix, so the running `video-worker` does not take their jobs
+- Publisher tests: assert the job stored in the queue (`module.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE))`)
+- Consumer tests: import `WorkerModule`, publish a job and wait for the final status (`video-processing/video.processor.integration-spec.ts`)
+- Call `queue.obliterate({ force: true })` before and after
 
 ---
 

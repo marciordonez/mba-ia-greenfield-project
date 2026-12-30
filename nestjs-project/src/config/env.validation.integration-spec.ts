@@ -6,6 +6,8 @@ const requiredEnv = {
   DB_NAME: 'db',
   JWT_SECRET: 'secret',
   JWT_REFRESH_SECRET: 'refresh-secret',
+  S3_ACCESS_KEY: 'access',
+  S3_SECRET_KEY: 'secret-key',
 };
 
 const validate = (env: Record<string, string>) =>
@@ -32,8 +34,9 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
   });
 
   it('should apply default false when SWAGGER_ENABLED is not set', () => {
-    const { value, error } = validate({});
-    expect(error).toBeUndefined();
+    const result = validate({});
+    const value = result.value as { SWAGGER_ENABLED: string };
+    expect(result.error).toBeUndefined();
     expect(value.SWAGGER_ENABLED).toBe('false');
   });
 });

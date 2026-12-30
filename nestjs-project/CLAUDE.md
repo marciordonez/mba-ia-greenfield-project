@@ -34,6 +34,10 @@ docker compose exec nestjs-api npm run start:dev
 Services:
 - `nestjs-api` — NestJS API, port `3000`
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `video-worker` — processes the video queue (FFmpeg), no HTTP; starts with `docker compose up -d` and does not watch files (`docker compose restart video-worker` after changing its code)
+- `minio` — S3-compatible object storage, host port `S3_HOST_PORT` (default `9000`)
+- `redis` — job queue (BullMQ)
+- `mailpit` — captured e-mails, UI on port `8025`
 
 All verification and teardown commands run on the **host machine**:
 
@@ -62,6 +66,8 @@ docker compose down
 npm run start:dev                        # Dev server with hot-reload
 npm run build                            # Compile to dist/
 npm run start:prod                       # Run compiled build
+npm run start:worker                     # Video worker from dist/ (the compose service uses start:worker:dev)
+npm run openapi:export                   # Regenerate openapi.json
 
 npm test                                 # Unit tests
 npm run test:watch                       # Unit tests in watch mode
@@ -147,6 +153,8 @@ Whenever possible, prefer storing only the bare address in `.env` and composing 
 NestJS with standard module structure. Source lives in `src/`, compiled output in `dist/`.
 
 - Each domain feature gets its own module (e.g., `UsersModule`, `VideosModule`) registered in `AppModule`
+- `VideosModule` (upload and playback), `StorageModule` (S3 client) and `QueueModule` (BullMQ) serve the API; `WorkerModule` (`src/worker.ts`) is the second entry point, with `VideoProcessor` and `FfmpegService`
+- Tests use their own bucket and queue prefix (`src/test/test-env.ts`), so the running worker does not take their jobs
 - Controllers handle HTTP routing; Services hold business logic; both are scoped to their module
 
 ## Code Conventions
